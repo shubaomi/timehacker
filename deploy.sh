@@ -9,7 +9,7 @@ PORT="${PORT:-3008}"
 ENV_FILE="$PROD_DIR/.env.production"
 STAGING_DIR="$PROD_DIR/.standalone-next"
 CURRENT_DIR="$PROD_DIR/standalone"
-PREVIOUS_DIR="$PROD_DIR/.standalone-previous"
+ROLLBACK_LINK="$PROD_DIR/.standalone-previous"
 RELEASE_BACKUP="$PROD_DIR/backups/$(date -u +%Y%m%dT%H%M%SZ)"
 CATALOG_CHANGED=0
 
@@ -48,8 +48,6 @@ rollback() {
   exit 1
 }
 
-trap cleanup EXIT
-
 [[ -f "$SOURCE_DIR/package.json" ]] || fail "Source project not found: $SOURCE_DIR"
 [[ -f "$ENV_FILE" ]] || fail "Missing production environment file: $ENV_FILE"
 [[ ! -f "$SOURCE_DIR/.env.local" ]] || fail ".env.local must not exist in the production source checkout."
@@ -59,6 +57,20 @@ for command_name in node pnpm pm2 curl find pg_dump pg_restore; do
 done
 
 install -d -m 0755 "$PROD_DIR"
+exec 8<"$PROD_DIR"
+flock -n 8 || { echo "Deployment already running or flock unavailable" >&2; exit 1; }
+PREVIOUS_DIR="$PROD_DIR/releases/${RELEASE_BACKUP##*/}"
+mkdir -p "$PROD_DIR/releases"
+[[ "$(realpath -e "$PROD_DIR/releases")" == "$PROD_DIR/releases" && ! -e "$PREVIOUS_DIR" && ! -L "$PREVIOUS_DIR" ]] || fail "Unsafe rollback destination"
+[[ ! -L "$CURRENT_DIR" && ! -L "$STAGING_DIR" ]] || fail "Unexpected runtime symlink"
+[[ ! -e "$ROLLBACK_LINK.next" && ! -L "$ROLLBACK_LINK.next" ]] || fail "Inspect unfinished rollback switch"
+OLD_ROLLBACK=""
+if [[ -L "$ROLLBACK_LINK" ]]; then
+  OLD_ROLLBACK="$(readlink -e "$ROLLBACK_LINK")"
+elif [[ -e "$ROLLBACK_LINK" ]]; then
+  OLD_ROLLBACK="$ROLLBACK_LINK.legacy"
+  [[ -d "$ROLLBACK_LINK" && ! -e "$OLD_ROLLBACK" && ! -L "$OLD_ROLLBACK" ]] || fail "Inspect legacy rollback before deploying"
+fi
 
 set -a
 # shellcheck disable=SC1090
@@ -100,6 +112,7 @@ NODE_ENV=test pnpm test:integration:safe
 )
 
 echo "[6/10] Preparing the production staging runtime"
+trap cleanup EXIT
 rm -rf "$STAGING_DIR"
 cp -a "$SOURCE_DIR/.next/standalone" "$STAGING_DIR"
 
@@ -130,7 +143,6 @@ if ! pnpm db:sync-catalog || ! pnpm db:check; then
   fail "Catalog synchronization failed; previous runtime was not replaced."
 fi
 
-rm -rf "$PREVIOUS_DIR"
 if [[ -d "$CURRENT_DIR" ]]; then
   mv "$CURRENT_DIR" "$PREVIOUS_DIR"
 fi
@@ -163,6 +175,15 @@ done
 pm2 save
 # Retain the last working runtime for an explicit post-release rollback.
 trap - EXIT
+if [[ -d "$PREVIOUS_DIR" ]]; then
+  # Keep the previous rollback accessible throughout startup and all readiness checks.
+  if [[ "$OLD_ROLLBACK" == "$ROLLBACK_LINK.legacy" && ! -L "$ROLLBACK_LINK" ]]; then
+    mv -T "$ROLLBACK_LINK" "$OLD_ROLLBACK"
+  fi
+  ln -sT "$PREVIOUS_DIR" "$ROLLBACK_LINK.next"
+  mv -Tf "$ROLLBACK_LINK.next" "$ROLLBACK_LINK"
+  python3 -I "$SOURCE_DIR/ops/retain_releases.py" "$PROD_DIR" "$PREVIOUS_DIR" "$OLD_ROLLBACK" || echo "[retention] keeping earlier runtimes" >&2
+fi
 
 echo "Deployment complete."
 echo "Local runtime: http://127.0.0.1:$PORT"
