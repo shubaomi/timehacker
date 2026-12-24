@@ -59,6 +59,16 @@ done
 install -d -m 0755 "$PROD_DIR"
 exec 8<"$PROD_DIR"
 flock -n 8 || { echo "Deployment already running or flock unavailable" >&2; exit 1; }
+# Only the canonical production tree may register or retire builds.
+release_ticket=
+if [[ "$PROD_DIR" == "/data/prod"/timehacker ]]; then
+  release_guard="$SOURCE_DIR/ops/retain_releases.py"
+  exec 7<"$(dirname "$release_guard")"
+  flock -n 7 || { echo "Deployment guard busy" >&2; exit 1; }
+  release_ticket="$(python3 -I "$release_guard" begin main)" || exit 1
+  [[ -n "$release_ticket" ]] || exit 1
+fi
+
 PREVIOUS_DIR="$PROD_DIR/releases/${RELEASE_BACKUP##*/}"
 mkdir -p "$PROD_DIR/releases"
 [[ "$(realpath -e "$PROD_DIR/releases")" == "$PROD_DIR/releases" && ! -e "$PREVIOUS_DIR" && ! -L "$PREVIOUS_DIR" ]] || fail "Unsafe rollback destination"
@@ -182,7 +192,11 @@ if [[ -d "$PREVIOUS_DIR" ]]; then
   fi
   ln -sT "$PREVIOUS_DIR" "$ROLLBACK_LINK.next"
   mv -Tf "$ROLLBACK_LINK.next" "$ROLLBACK_LINK"
-  python3 -I "$SOURCE_DIR/ops/retain_releases.py" "$PROD_DIR" "$PREVIOUS_DIR" "$OLD_ROLLBACK" || echo "[retention] keeping earlier runtimes" >&2
+  if [[ -n "$release_ticket" ]]; then
+    python3 -I "$release_guard" finish "$release_ticket" "$PREVIOUS_DIR" || exit $?
+  fi
+elif [[ -n "$release_ticket" ]]; then
+  python3 -I "$release_guard" verify-only "$release_ticket" || exit $?
 fi
 
 echo "Deployment complete."
