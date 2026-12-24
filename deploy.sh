@@ -2,6 +2,13 @@
 
 set -euo pipefail
 
+# Use the original command and arguments; nested acceptance runs share the same transaction.
+hr_ops="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/./ops" && pwd -P)"
+if [[ "${PROD_DIR:-/data/prod/timehacker}" == /data/prod/timehacker && -z "${HR_RELEASE_ID:-}" ]]; then
+  exec python3 -IB "$hr_ops/recovery.py" run "${BASH_SOURCE[0]}" "$@"
+fi
+
+
 SOURCE_DIR="/data/claude_project/timehacker"
 PROD_DIR="/data/prod/timehacker"
 APP_NAME="timehacker"
@@ -27,6 +34,7 @@ require_command() {
 }
 
 rollback() {
+  if [[ -n "${HR_RELEASE_ID:-}" ]]; then exit 1; fi
   echo "Readiness checks failed. Restoring the previous runtime..." >&2
   pm2 logs "$APP_NAME" --lines 100 --nostream >&2 || true
   pm2 delete "$APP_NAME" >/dev/null 2>&1 || true
@@ -147,9 +155,10 @@ else
 fi
 
 echo "[8/10] Synchronizing the catalog and activating the production runtime"
+if [[ -n "${HR_RELEASE_ID:-}" ]]; then python3 -IB "$hr_ops/recovery.py" arm "$RELEASE_BACKUP"; fi
 CATALOG_CHANGED=1
 if ! pnpm db:sync-catalog || ! pnpm db:check; then
-  pnpm exec tsx scripts/release-database.ts restore-catalog "$RELEASE_BACKUP"
+  if [[ -z "${HR_RELEASE_ID:-}" ]]; then pnpm exec tsx scripts/release-database.ts restore-catalog "$RELEASE_BACKUP"; fi
   fail "Catalog synchronization failed; previous runtime was not replaced."
 fi
 
