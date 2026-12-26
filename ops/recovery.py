@@ -516,6 +516,8 @@ def main():
     with (STATE / "lock").open("a") as lock, (STATE.parent / "cron.lock").open("a") as cron_lock:
         for handle in [lock] + ([cron_lock] if CRON else []):
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(not os.path.lexists(PROD / "backups/build-only-v1/pending"),
+                "resolve interrupted build-only release first")
         if opt.action == "run":
             return supervise(Path(opt.args[0]).resolve(strict=True), opt.args[1:])
         slot = STATE / ("pending" if opt.action == "recover" else "previous")
