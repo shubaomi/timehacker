@@ -1,4 +1,5 @@
 import type { Locale } from "@/i18n/config";
+import { formatResultError, formatStopwatch } from "./timer";
 
 export interface ShareCardPayload {
   durationMs: number;
@@ -158,13 +159,12 @@ export async function renderShareCard(payload: ShareCardPayload, locale: Locale)
 
   context.fillStyle = "#1f2747";
   context.font = "800 190px system-ui, sans-serif";
-  context.fillText((payload.durationMs / 1_000).toFixed(2), 104, 665);
+  context.fillText(formatStopwatch(payload.durationMs), 104, 665);
   context.fillStyle = "#6d789d";
   context.font = "700 40px system-ui, sans-serif";
   context.fillText("s", 840, 656);
 
-  const errorSign = payload.errorMs >= 0 ? "+" : "−";
-  const error = `${errorSign}${(Math.abs(payload.errorMs) / 1_000).toFixed(2)}s`;
+  const error = formatResultError(payload.errorMs, locale);
   drawRoundRect(context, 112, 720, 856, 94, 47);
   context.fillStyle = payload.success ? "#e3f8f1" : "#fff0ec";
   context.fill();

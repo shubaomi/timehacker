@@ -1,3 +1,5 @@
+import type { Locale } from "@/i18n/config";
+
 export const TARGET_MS = 10_000;
 export const SUCCESS_TOLERANCE_MS = 10;
 
@@ -6,6 +8,10 @@ export interface GameMeasurement {
   errorMs: number;
   absoluteErrorMs: number;
   success: boolean;
+}
+
+export function formatStopwatch(elapsedMs: number): string {
+  return (Math.floor(Math.max(0, elapsedMs) / 10) / 100).toFixed(2);
 }
 
 export function formatDuration(durationMs: number): string {
@@ -21,6 +27,16 @@ export function formatSignedError(errorMs: number): string {
   const rounded = Math.round(errorMs);
   const sign = rounded >= 0 ? "+" : "−";
   return `${sign}${(Math.abs(rounded) / 1_000).toFixed(2)}s`;
+}
+
+export function formatResultError(errorMs: number, locale: Locale): string {
+  const ms = Math.round(errorMs);
+  if (ms % 10 === 0) return formatSignedError(ms);
+  if (Math.abs(ms) < 10) {
+    if (locale === "zh") return ms < 0 ? "早 <0.01s" : "晚 <0.01s";
+    return ms < 0 ? "<0.01s early" : "<0.01s late";
+  }
+  return `≈${formatSignedError(ms)}`;
 }
 
 export function measureGame(

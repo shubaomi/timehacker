@@ -38,7 +38,7 @@ import {
   isCognitiveRedesignEnabled,
 } from "@/game/full-cognitive-campaign";
 import type { ShareCardPayload } from "@/game/share-card";
-import { formatSignedError } from "@/game/timer";
+import { formatResultError, formatStopwatch } from "@/game/timer";
 import type { CheatEvent, GameMode } from "@/game/types";
 import { publicLevelNumber } from "@/game/soft-launch";
 import {
@@ -54,7 +54,7 @@ import { CollectionPanel } from "./collection-panel";
 import { RankingsPanel } from "./rankings-panel";
 import { ResetDialog } from "./reset-dialog";
 import { ShareCardDialog } from "./share-card-dialog";
-import { formatStopwatch, TimerStage } from "./timer-stage";
+import { TimerStage } from "./timer-stage";
 import { V2EclipseMenuLayer, V2PuzzleScene } from "./v2-puzzle-scene";
 import { ReasoningScene } from "./reasoning-campaign/scene";
 import { FIRST_LEVEL_COPY } from "./reasoning-campaign/first-level-copy";
@@ -553,8 +553,8 @@ export function TimeHackerApp() {
 
   const resultCopy = useMemo(() => result ? {
     duration: formatStopwatch(result.durationMs),
-    error: formatSignedError(result.errorMs),
-  } : null, [result]);
+    error: formatResultError(result.errorMs, locale),
+  } : null, [result, locale]);
 
   const shareCardPayload = useMemo<ShareCardPayload | null>(() => result && dashboard ? {
     durationMs: result.durationMs,

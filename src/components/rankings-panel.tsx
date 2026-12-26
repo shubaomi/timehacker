@@ -1,7 +1,7 @@
 "use client";
 
 import { Medal, ShieldCheck, Target } from "lucide-react";
-import { formatDuration, formatSignedError } from "@/game/timer";
+import { formatDuration, formatResultError } from "@/game/timer";
 import { useLocale } from "@/i18n/locale-provider";
 import type { RankingsData } from "@/types/api";
 
@@ -17,7 +17,7 @@ function EmptyRank({ label }: { label: string }) {
 }
 
 export function RankingsPanel({ rankings, loading, error, onRetry }: RankingsPanelProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   if (loading) return <section className="intel-panel panel-state" aria-busy="true">{t("decryptingRanks")}</section>;
   if (error || !rankings) {
     return (
@@ -43,7 +43,7 @@ export function RankingsPanel({ rankings, loading, error, onRetry }: RankingsPan
         <article>
           <h3><Target aria-hidden="true" size={17} /> {t("perfectTiming")}</h3>
           {rankings.perfectTiming.length === 0 ? <EmptyRank label={t("noRecords")} /> : <ol>{rankings.perfectTiming.slice(0, 8).map((entry) => (
-            <li key={`${entry.rank}-${entry.displayName}-${entry.completedAt}`}><b>{String(entry.rank).padStart(2, "0")}</b><span>{entry.displayName}</span><em>{formatDuration(entry.durationMs)} · {formatSignedError(entry.errorMs)}</em></li>
+            <li key={`${entry.rank}-${entry.displayName}-${entry.completedAt}`}><b>{String(entry.rank).padStart(2, "0")}</b><span>{entry.displayName}</span><em>{formatDuration(entry.durationMs)} · {formatResultError(entry.errorMs, locale)}</em></li>
           ))}</ol>}
         </article>
         <article>

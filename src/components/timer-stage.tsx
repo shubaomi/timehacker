@@ -2,6 +2,7 @@
 
 import { motion } from "motion/react";
 import { useRef } from "react";
+import { formatStopwatch } from "@/game/timer";
 import { useLocale } from "@/i18n/locale-provider";
 
 interface TimerStageProps {
@@ -13,10 +14,6 @@ interface TimerStageProps {
   onEvent: (type: string, value?: string | number, durationMs?: number) => void;
   primaryLabelOverride?: string;
   assistMessage?: string;
-}
-
-export function formatStopwatch(elapsedMs: number): string {
-  return (Math.floor(Math.max(0, elapsedMs) / 10) / 100).toFixed(2);
 }
 
 export function TimerStage({
