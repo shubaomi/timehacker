@@ -39,3 +39,11 @@ python3 -IB ops/test_build_only.py --drill "$SHA"
 - 收到 PREVIEW 或 VERIFY 后，仅在相应验收通过时于 240 秒内回传一行 `ACCEPT BUILD_ID`。未确认的预览不能发布。发布失败或确认超时会尝试自动换回。生产只用 renameat2 交换同盘 .next 并按原 PM2 环境重启 timehacker，单进程重启可能短暂中断。
 - 主动回退用 `./deploy.sh --build-only rollback "$SHA"`。异常中断存在 pending 时先核对回执，再用 `./deploy.sh --build-only recover "$SHA"` 回到操作前状态。重新执行 check 并复核公网旧版本。若配置或产物校验失败，保留现场调查，禁止执行全量发布、迁移或目录恢复来解锁。
 - 回执与可换回的目录保存在生产备份目录的 build-only-v1/提交ID 下，和完整发布共用排他锁。保留原 .standalone-previous，不自动清理。完整发布工具同步时须包含同版 ops/recovery.py。
+
+### 离线依赖缓存
+
+服务器已压缩的缓存须使用新版工具目录 `backups/ui-tools-ac0ed29/current` 执行上述命令，先核验其实际版本。旧目录仍可检查和回退既有产物，不可直接用来重新 prepare 压缩缓存。
+
+根据 pnpm-lock.yaml 的 SHA-256 选择 `backups/build-only-v1/store-<摘要>`。支持原有 nobody 所有的 files、index 目录和 root 私有目录中的 offline.tar.zst、sha256 两种形式。新建缓存沿用原流程，未配置缓存的其他锁文件仍按原策略安装。打包限已验证的本机缓存，不接收外部压缩包。prepare 会先校验压缩包，在隔离临时目录中以普通用户断网展开并离线安装，用完清理。损坏、链接或结构异常会中止。保留原有 5500 MiB 门槛。
+
+还原原格式时，确认发布锁空闲、无 pending、可用容量足够后，在 build_only.locked() 内用 build_ui.copy_store 将缓存展开到同盘私有目录中的新路径。逐个核对内容、权限、属主和时间戳，验证断网安装。用 build_only.exchange 交换两目录，再做 check。失败交换回来。核对通过前保留压缩包。此操作与切换应用版本互相独立。

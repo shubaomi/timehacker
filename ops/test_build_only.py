@@ -8,6 +8,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+import hashlib
+import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_only as release
@@ -63,6 +65,41 @@ class Safety(unittest.TestCase):
         (self.root / "cache").symlink_to(self.root)
         with self.assertRaises(RuntimeError):
             release.fingerprint(self.root, release.CACHE)
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires private Linux sandbox")
+    def test_offline_store(self):
+        from build_ui import copy_store
+        raw, archive = self.root / "raw", self.root / "packed"
+        raw.mkdir(mode=0o700)
+        os.chown(raw, 65534, 65534)
+        (raw / "files").mkdir()
+        (raw / "index").mkdir()
+        (raw / "files" / "sample").write_bytes(b"offline")
+        copy_store(raw, self.root / "original")
+        self.assertEqual((self.root / "original/files/sample").read_bytes(), b"offline")
+        archive.mkdir(mode=0o700)
+        z = archive / "offline.tar.zst"
+        subprocess.run(["tar", "--zstd", "-cf", z, "-C", raw, "."], check=True)
+        checksum = archive / "sha256"
+        checksum.write_text(hashlib.sha256(z.read_bytes()).hexdigest() + "\n")
+        for f in (z, checksum):
+            f.chmod(0o600)
+        copy_store(archive, self.root / "unpacked")
+        sample = self.root / "unpacked/files/sample"
+        self.assertEqual(sample.read_bytes(), b"offline")
+        self.assertEqual(sample.stat().st_uid, 65534)
+        z.write_bytes(b"damaged")
+        with self.assertRaisesRegex(RuntimeError, "digest"):
+            copy_store(archive, self.root / "bad")
+        self.assertFalse((self.root / "bad").exists())
+        z.unlink()
+        z.symlink_to(checksum)
+        with self.assertRaises(RuntimeError):
+            copy_store(archive, self.root / "link")
+        z.unlink()
+        checksum.unlink()
+        with self.assertRaises(RuntimeError):
+            copy_store(archive, self.root / "missing")
 
     @unittest.skipUnless(DRILL, "requires a prepared server slot")
     def test_actual_two_builds(self):

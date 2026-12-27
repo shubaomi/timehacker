@@ -49,6 +49,37 @@ def environment(flags):
             "DATABASE_URL": "postgresql://fixture@127.0.0.1:1/unavailable"}
 
 
+def copy_store(cache, target):
+    """Read a legacy pnpm store or a sealed local copy. Never fall back to the network on damage."""
+    require(cache.resolve(strict=True) == cache and cache.parent.stat().st_uid == 0
+            and cache.parent.stat().st_mode & 0o077 == 0 and not os.path.lexists(target),
+            "unexpected dependency cache")
+    names = {p.name for p in cache.iterdir()}
+    if names == {"files", "index"} and cache.stat().st_uid == 65534:
+        require(all((cache / n).is_dir() and not (cache / n).is_symlink() for n in names),
+                "linked dependency cache")
+        subprocess.run(["cp", "-a", "--reflink=auto", cache, target], check=True)
+        return
+    require(names == {"offline.tar.zst", "sha256"} and cache.stat().st_uid == 0
+            and cache.stat().st_mode & 0o077 == 0, "unexpected sealed cache")
+    for item in cache.iterdir():
+        s = item.lstat()
+        require(not item.is_symlink() and item.is_file() and s.st_uid == 0
+                and s.st_nlink == 1 and s.st_mode & 0o077 == 0, "unsafe sealed cache")
+    with (cache / "offline.tar.zst").open("rb") as data:
+        require(hashlib.file_digest(data, "sha256").hexdigest() == (cache / "sha256").read_text().strip(),
+                "dependency cache digest")
+        data.seek(0)
+        target.mkdir(mode=0o700)
+        os.chown(target, 65534, 65534)
+        # Only the already-open archive crosses into the offline, unprivileged extractor.
+        subprocess.run(["unshare", "-n", "--", "setpriv", "--reuid=65534", "--regid=65534",
+                        "--clear-groups", "--no-new-privs", "tar", "--zstd", "--no-same-owner", "-xpf", "-"],
+                       cwd=target, stdin=data, env={"PATH": "/usr/bin:/bin"}, timeout=240, check=True)
+    require({p.name for p in target.iterdir()} == {"files", "index"} and
+            all(p.is_dir() and not p.is_symlink() for p in target.iterdir()), "incomplete dependency cache")
+
+
 @contextmanager
 def compile_ui(commit, flags):
     # Private disposable workspace, no inherited environment, no lifecycle scripts.
@@ -67,17 +98,15 @@ def compile_ui(commit, flags):
         shutil.copytree(pnpm.parent.parent, root / "pnpm", symlinks=True)
         lock = hashlib.sha256((work / "pnpm-lock.yaml").read_bytes()).hexdigest()
         cache = Path("/data/prod/timehacker/backups/build-only-v1") / ("store-" + lock)
-        offline = cache.is_dir()
+        offline = os.path.lexists(cache)
         if offline:
-            require(cache.resolve() == cache and cache.parent.stat().st_mode & 0o077 == 0,
-                    "unexpected dependency cache")
             store = root / ".local/share/pnpm/store"
             store.mkdir(parents=True)
             for directory in [store, *store.parents]:
                 if directory == root:
                     break
                 os.chown(directory, 65534, 65534)
-            subprocess.run(["cp", "-a", "--reflink=auto", cache, store / "v10"], check=True)
+            copy_store(cache, store / "v10")
         for path in [root, work, *work.rglob("*")]:
             os.chown(path, 65534, 65534)
         env = dict(environment(flags), PATH=f"{root}:/usr/bin:/bin", HOME=temp, TMPDIR=temp,
