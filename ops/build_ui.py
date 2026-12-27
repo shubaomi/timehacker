@@ -101,10 +101,46 @@ def finish_install(root):
         shutil.rmtree(folder)
 
 
+NODE_SHA256 = "243fd8938011479f41b3de101842150fa990f33fbbb3f7aabd330857f2d79e1d"
+
+
+def private_node(bin_dir):
+    """Map only the trusted executable in each child's private mount namespace."""
+    node = Path(shutil.which("node")).resolve(strict=True)
+    require(node == Path("/root/.nvm/versions/node/v22.22.1/bin/node") and node.is_file()
+            and os.access(node, os.X_OK) and node.stat().st_nlink == 1, "unexpected Node layout")
+    # NVM preserved the archive owner's UID on bin and node under root's private home.
+    for item in (node, *node.parents, bin_dir, *bin_dir.parents):
+        info = item.lstat()
+        owners = (0, 1000) if item in (node, node.parent) else (0,)
+        require(info.st_uid in owners and not info.st_mode & 0o022 and not item.is_symlink(),
+                "untrusted Node path")
+    require(not Path("/root").stat().st_mode & 0o077, "unprotected Node home")
+    with node.open("rb") as binary:
+        require(hashlib.file_digest(binary, "sha256").hexdigest() == NODE_SHA256, "Node digest")
+    target = bin_dir / "node"
+    target.touch(mode=0o600, exist_ok=False)
+    bin_dir.chmod(0o711)
+    script = """
+        /usr/bin/mount -n --bind -o ro,nosuid,nodev "$1" "$2"
+        opts=$(/usr/bin/findmnt -rn -M "$2" -o VFS-OPTIONS)
+        for flag in ro nosuid nodev; do
+            case ",$opts," in *,"$flag",*) ;; *) exit 125 ;; esac
+        done
+        test "$1" -ef "$2"
+        shift 2
+        exec "$@"
+    """
+    return ["/usr/bin/unshare", "-m", "--propagation", "private", "--",
+            "/bin/sh", "-ec", script, "private-node", str(node), str(target)]
+
+
 @contextmanager
 def compile_ui(commit, flags):
     # Private disposable workspace, no inherited environment, no lifecycle scripts.
-    with tempfile.TemporaryDirectory(prefix="timehacker-", dir="/data") as temp:
+    with (tempfile.TemporaryDirectory(prefix="node-bin-", dir="/data") as tools,
+          tempfile.TemporaryDirectory(prefix="timehacker-", dir="/data") as temp):
+        wrapper = private_node(Path(tools))
         root = Path(temp)
         work = root / "project"
         work.mkdir()
@@ -113,7 +149,6 @@ def compile_ui(commit, flags):
             archive.seek(0)
             with tarfile.open(fileobj=archive) as tar:
                 tar.extractall(work, filter="data")
-        shutil.copy2(shutil.which("node"), root / "node")
         pnpm = Path(shutil.which("pnpm")).resolve()
         require(pnpm.name == "pnpm.cjs", "pnpm layout")
         shutil.copytree(pnpm.parent.parent, root / "pnpm", symlinks=True)
@@ -130,7 +165,7 @@ def compile_ui(commit, flags):
             copy_store(cache, store / "v10")
         for path in [root, work, *work.rglob("*")]:
             os.chown(path, 65534, 65534)
-        env = dict(environment(flags), PATH=f"{root}:/usr/bin:/bin", HOME=temp, TMPDIR=temp,
+        env = dict(environment(flags), PATH=f"{tools}:/usr/bin:/bin", HOME=temp, TMPDIR=temp,
                    CI="1", RAYON_NUM_THREADS="2", NODE_OPTIONS="--max-old-space-size=1350")
         sandbox = ["nice", "-n", "12", "taskset", "-c", "0,1", "setpriv", "--reuid=65534",
                    "--regid=65534", "--clear-groups", "--no-new-privs"]
@@ -140,7 +175,7 @@ def compile_ui(commit, flags):
             # this new namespace and the parent host's sockets are unreachable.
             isolated = ["unshare", "-n", "--", "/bin/sh", "-ec",
                         '/usr/sbin/ip link set dev lo up; exec "$@"', "loopback"]
-            cmd = ([] if network else isolated) + sandbox + args
+            cmd = wrapper + ([] if network else isolated) + sandbox + args
             proc = subprocess.run(cmd, cwd=work, env=variables, timeout=600,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if proc.returncode:

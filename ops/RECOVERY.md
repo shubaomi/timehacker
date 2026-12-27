@@ -51,3 +51,11 @@ python3 -IB ops/test_build_only.py --drill "$SHA"
 离线安装结束后，先核对临时安装目录和依赖链接，确认项目不引用安装器目录后，仅清理本次临时工作区中的 pnpm 副本及已展开的 v10。保留 node_modules 硬链接对应的文件，原密封缓存不变。首次展开和安装仍需要完整空间。
 
 连续发布时，Next 的 appDir 可为原源码目录或工具生成的 /data/timehacker-八位随机标识/project。实际核验要求两项根路径 outputFileTracingRoot 和 turbopack.root 都等于各自 appDir，候选 appDir 还必须与本次构建目录完全相符。只在内存中比较这两项的相对含义，其余配置仍须一致。线上文件不会被重写。
+
+### 构建临时空间与工具回退
+
+使用 `/data/prod/timehacker/backups/ui-tools-ac0ed29/current` 下已核对版本的整套工具及原有 `./deploy.sh --build-only` 参数。此目录仅用于产物流程。使用与进程一致的 Node 版本，构建前仍需 5500 MiB、180000 个空闲 inode 和 1500 MiB 可用内存。
+
+每个步骤在独立私有挂载命名空间内只读映射该版本的 Node 文件，校验来源、同一文件和挂载选项后执行原有降权命令。要求 Linux、root 私有目录下的 NVM、unshare、mount、findmnt。当前锁定 Node 22.22.1 的路径与 SHA-256。升级时复核在用二进制、权限和摘要并重跑隔离构建与回退演练，未复核时停止构建。失败即停，不修改宿主挂载。使用 `python3 -IB ops/test_private_node.py` 测试。密封缓存校验、离线展开及安装后的清理策略不变。
+
+回退工具前先确认没有构建或未决交易，核对当前目录、旧目录、审批版本和工具摘要。持项目发布锁和工具父目录锁，原子切回 `release-abf7620`，释放锁后按原业务提交运行 `./deploy.sh --build-only check "$SHA"`，核对在用及备用产物。该操作不切换业务版本。
