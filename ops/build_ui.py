@@ -80,6 +80,27 @@ def copy_store(cache, target):
             all(p.is_dir() and not p.is_symlink() for p in target.iterdir()), "incomplete dependency cache")
 
 
+def finish_install(root):
+    """Drop the disposable installer before testing. Linked package files keep their own names."""
+    project = root / "project"
+    modules = project / "node_modules"
+    require(shutil.rmtree.avoids_symlink_attacks and modules.resolve(strict=True) == modules
+            and modules.is_dir(), "unsafe installer workspace")
+    scratch = (root / "pnpm", root / ".local/share/pnpm/store/v10")
+    for folder in scratch:
+        require(folder.is_dir() and folder.resolve(strict=True) == folder and not folder.is_mount(),
+                "unsafe installer directory")
+    def fail(error):
+        raise error
+    for base, dirs, files in os.walk(modules, onerror=fail):
+        for name in dirs + files:
+            path = Path(base) / name
+            if path.is_symlink():
+                require(path.resolve().is_relative_to(project), "dependency still uses installer")
+    for folder in scratch:
+        shutil.rmtree(folder)
+
+
 @contextmanager
 def compile_ui(commit, flags):
     # Private disposable workspace, no inherited environment, no lifecycle scripts.
@@ -132,6 +153,8 @@ def compile_ui(commit, flags):
              "--ignore-scripts", "--registry=https://registry.npmjs.org", "--network-concurrency=6",
              "--fetch-retries=2", "--reporter=append-only", *(["--offline"] if offline else [])],
              install, network=not offline)
+        if offline:
+            finish_install(root)
         step("timer, share and stage tests", ["node_modules/.bin/vitest", "run", "--maxWorkers=1",
              "tests/unit/timer.test.ts", "tests/unit/share.test.ts", "tests/component/timer-stage.test.tsx"],
              dict(env, NODE_ENV="test"))
@@ -143,14 +166,23 @@ def compile_ui(commit, flags):
         yield out, work
 
 
+def next_config(folder, expected=None):
+    manifest = json.loads((folder / ".next/required-server-files.json").read_bytes())
+    root, config = manifest["appDir"], manifest["config"]
+    require((root == str(SOURCE) or re.fullmatch(r"/data/timehacker-[a-z0-9_]{8}/project", root))
+            and (expected is None or root == str(expected)), "unrecognized build directory")
+    require(config["outputFileTracingRoot"] == config["turbopack"]["root"] == root,
+            "inconsistent build roots")
+    config["outputFileTracingRoot"] = config["turbopack"]["root"] = "<project>"
+    return config
+
+
 def compatible(live, built, work):
     # Source roots are embedded by Next even when server options are identical.
     def normalized(path, root):
         return path.read_bytes().replace(os.fsencode(root), b"<project>")
     require(normalized(live / "server.js", SOURCE) == normalized(built / "server.js", work), "server.js drift")
-    def config(folder, root):
-        return json.loads(normalized(folder / ".next/required-server-files.json", root))["config"]
-    require(config(live, SOURCE) == config(built, work), "Next configuration drift")
+    require(next_config(live) == next_config(built, work), "Next configuration drift")
     require((live / "package.json").read_bytes() == (built / "package.json").read_bytes(), "package drift")
     for path in built.rglob("*"):
         rel = path.relative_to(built)

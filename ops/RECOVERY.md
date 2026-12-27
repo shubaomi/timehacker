@@ -47,3 +47,7 @@ python3 -IB ops/test_build_only.py --drill "$SHA"
 根据 pnpm-lock.yaml 的 SHA-256 选择 `backups/build-only-v1/store-<摘要>`。支持原有 nobody 所有的 files、index 目录和 root 私有目录中的 offline.tar.zst、sha256 两种形式。新建缓存沿用原流程，未配置缓存的其他锁文件仍按原策略安装。打包限已验证的本机缓存，不接收外部压缩包。prepare 会先校验压缩包，在隔离临时目录中以普通用户断网展开并离线安装，用完清理。损坏、链接或结构异常会中止。保留原有 5500 MiB 门槛。
 
 还原原格式时，确认发布锁空闲、无 pending、可用容量足够后，在 build_only.locked() 内用 build_ui.copy_store 将缓存展开到同盘私有目录中的新路径。逐个核对内容、权限、属主和时间戳，验证断网安装。用 build_only.exchange 交换两目录，再做 check。失败交换回来。核对通过前保留压缩包。此操作与切换应用版本互相独立。
+
+离线安装结束后，先核对临时安装目录和依赖链接，确认项目不引用安装器目录后，仅清理本次临时工作区中的 pnpm 副本及已展开的 v10。保留 node_modules 硬链接对应的文件，原密封缓存不变。首次展开和安装仍需要完整空间。
+
+连续发布时，Next 的 appDir 可为原源码目录或工具生成的 /data/timehacker-八位随机标识/project。实际核验要求两项根路径 outputFileTracingRoot 和 turbopack.root 都等于各自 appDir，候选 appDir 还必须与本次构建目录完全相符。只在内存中比较这两项的相对含义，其余配置仍须一致。线上文件不会被重写。

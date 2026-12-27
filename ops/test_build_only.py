@@ -66,6 +66,61 @@ class Safety(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             release.fingerprint(self.root, release.CACHE)
 
+    def test_compare_only_verified_build_roots(self):
+        from build_ui import next_config, SOURCE
+        folder = self.root / ".next"
+        folder.mkdir()
+        record = folder / "required-server-files.json"
+        def write(root, trace=None, extra=False):
+            record.write_text(json.dumps({"appDir": root, "config": {
+                "outputFileTracingRoot": trace or root, "turbopack": {"root": root},
+                "extra": extra}}))
+        write(str(SOURCE))
+        original = next_config(self.root)
+        first = "/data/timehacker-abcdef12/project"
+        second = "/data/timehacker-ghij3456/project"
+        write(first)
+        self.assertEqual(next_config(self.root), original)
+        with self.assertRaises(RuntimeError):
+            next_config(self.root, Path(second))
+        write(second, extra=True)
+        self.assertNotEqual(next_config(self.root, Path(second)), original)
+        for source, trace in [(first, second), ("/tmp/untrusted", None), (first + "/../project", None)]:
+            write(source, trace)
+            with self.assertRaises(RuntimeError):
+                next_config(self.root)
+
+    def test_discard_only_private_installer_after_linking(self):
+        from build_ui import finish_install
+        modules = self.root / "project/node_modules"
+        modules.mkdir(parents=True)
+        cli = self.root / "pnpm"
+        cli.mkdir()
+        store = self.root / ".local/share/pnpm/store/v10"
+        store.mkdir(parents=True)
+        source = store / "sample"
+        source.write_bytes(b"installed")
+        os.link(source, modules / "installed")
+        link = modules / "linked"
+        link.symlink_to(source)
+        with self.assertRaisesRegex(RuntimeError, "installer"):
+            finish_install(self.root)
+        self.assertTrue(source.is_file())
+        link.unlink()
+        finish_install(self.root)
+        self.assertFalse(store.exists())
+        self.assertFalse(cli.exists())
+        self.assertEqual((modules / "installed").read_bytes(), b"installed")
+
+    def test_reject_installer_path_alias(self):
+        from build_ui import finish_install
+        (self.root / "project/node_modules").mkdir(parents=True)
+        (self.root / "pnpm").mkdir()
+        (self.root / ".local").symlink_to(self.root / "project")
+        with self.assertRaisesRegex(RuntimeError, "installer"):
+            finish_install(self.root)
+        self.assertTrue((self.root / "project/node_modules").is_dir())
+
     @unittest.skipUnless(os.geteuid() == 0, "requires private Linux sandbox")
     def test_offline_store(self):
         from build_ui import copy_store
